@@ -9,7 +9,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans
 header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
 header b{font-size:17px;margin-right:auto}
 button,input,select{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px}
-button{cursor:pointer;font-weight:600}button.main{background:var(--gold);border-color:var(--gold);color:#1d1a16}
+button,.btn{cursor:pointer;font-weight:600}.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none}button.main{background:var(--gold);border-color:var(--gold);color:#1d1a16}
 button:focus-visible,input:focus-visible,select:focus-visible,.tile:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;padding:16px;max-width:1500px;margin:0 auto}
 @media(max-width:900px){main{grid-template-columns:1fr}.text{max-height:38vh!important}#jump{width:9em}}
@@ -63,6 +63,11 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;pad
       <input id="note" aria-label="Change direction" placeholder="Change direction: e.g. vintage, no people, actual animal">
       <button id="apply">New 9 with note</button>
     </div>
+    <div class="ctl">
+      <a id="google" class="btn" target="_blank" rel="noopener">Search Google Images ↗</a>
+      <input id="weburl" type="url" inputmode="url" aria-label="Paste an image address from the web" placeholder="Paste image address (open the image, then “Copy image address”)">
+      <button id="addweb">Add</button>
+    </div>
     <div class="msg" id="msg"></div>
     <div class="grid" id="grid"></div>
   </section>
@@ -78,7 +83,7 @@ let token = ''; try { token = localStorage.getItem('gh-token') || ''; } catch {}
 let S = {facts: [], choices: {}}, i = 0, page = 1, photos = [];
 const words = t => t.replace(/^fun facts?\b[^:.]*[:.]?/i, '').replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/);
 const baseQuery = f => (f.title && f.title.split(' ').length <= 6 ? f.title : words(f.text).slice(0, 6).join(' '));
-const credit = p => p.source === 'unsplash'
+const credit = p => p.source === 'web' ? `From the web (<a href="${esc(p.page_url)}" target="_blank">image</a>) · licence unknown` : p.source === 'unsplash'
   ? `Photo by <a href="${esc(p.photographer_url)}" target="_blank">${esc(p.photographer)}</a> on <a href="${esc(p.page_url)}" target="_blank">Unsplash</a>`
   : `<a href="${esc(p.page_url)}" target="_blank">${esc(p.photographer)}</a> · ${esc(p.license)} · Wikimedia Commons`;
 const msg = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); };
@@ -144,8 +149,9 @@ function grid() {
   $('grid').innerHTML = gift.concat(un).join('');
   hydrateGift();
 }
+const googleLink = () => { $('google').href = 'https://www.google.com/search?tbm=isch&q=' + encodeURIComponent($('q').value); };
 async function search(q, p) {
-  page = p; msg('Searching…');
+  googleLink(); page = p; msg('Searching…');
   try {
     photos = $('src').value === 'unsplash' ? (await api(`/api/search?q=${encodeURIComponent(q)}&page=${p}`)).photos : await commonsSearch(q, p);
     msg(photos.length ? `“${q}”, page ${p}` : `No results for “${q}”. Try other (English) words.`);
@@ -197,6 +203,13 @@ $('grid').addEventListener('click', e => {
 $('grid').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('tile')) e.target.click(); });
 $('src').onchange = () => { if ($('src').value === 'unsplash' && !S.has_key) { msg('Unsplash needs UNSPLASH_ACCESS_KEY (see CLAUDE.md). Using Wikimedia Commons.', true); $('src').value = 'commons'; } else search($('q').value, 1); };
 $('go').onclick = () => search($('q').value, 1);
+$('q').oninput = googleLink;
+$('addweb').onclick = () => {
+  const u = $('weburl').value.trim();
+  if (!/^https:\/\/\S+$/.test(u)) return msg('Paste an address that starts with https:// (Google’s small previews and “data:” addresses can’t be used: open the image first).', true);
+  photos.unshift({source: 'web', id: u, thumb: u, regular: u, full: u, alt: 'Image from the web', photographer: '', photographer_url: u, page_url: u, license: 'unknown', license_url: ''});
+  $('weburl').value = ''; grid(); msg('Added as the first tile: tap it to choose it.');
+};
 $('more').onclick = () => search($('q').value, page + 1);
 $('apply').onclick = () => { const q = `${$('q').value} ${$('note').value}`.trim(); $('q').value = q; search(q, 1); };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
