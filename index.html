@@ -213,7 +213,7 @@ document.addEventListener('keydown', e => {
 });
 async function start() {
   if (REMOTE) {
-    $('src').querySelector('[value=unsplash]').remove();
+    $('src').querySelector('[value=unsplash]')?.remove();
     if (!token) { $('setup').hidden = false; $('app').hidden = true; return; }
     try { S = {facts: await (await gh('state.json', {raw: true})).json(), choices: (await remoteChoices()).data, has_key: false}; }
     catch (e) { $('setup').hidden = false; $('app').hidden = true; $('setupmsg').textContent = e.message; return; }
