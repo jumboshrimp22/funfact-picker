@@ -14,6 +14,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.tile:focus-visibl
 main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;padding:16px;max-width:1500px;margin:0 auto}
 @media(max-width:900px){main{grid-template-columns:1fr}.text{max-height:38vh!important}#jump{width:9em}}
 .date{color:var(--mut)}h1{font:400 26px/1.15 Georgia,serif;margin:4px 0 10px}
+#title{font:400 24px/1.2 Georgia,serif;width:100%;margin:4px 0 0;padding:4px 6px;border:1px dashed var(--line)}
 .text{white-space:pre-wrap;font:16px/1.6 Georgia,serif;max-height:62vh;overflow:auto;padding-right:8px;text-align:justify}
 .chosen{display:flex;gap:12px;align-items:center;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:10px}
 .chosen img{width:70px;height:100px;object-fit:cover;border-radius:4px}
@@ -48,7 +49,8 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;pad
 <main id="app">
   <section>
     <div class="date" id="date"></div>
-    <h1 id="title"></h1>
+    <input id="title" aria-label="Title (tap to edit, saved when you leave the field)" placeholder="(no title: type one to add it)">
+    <div class="msg" id="titlemsg"></div>
     <div class="text" id="text"></div>
     <div id="chosen"></div>
   </section>
@@ -105,9 +107,28 @@ async function gh(path, opt = {}) {
   if (!r.ok) { const e = new Error(r.status === 401 ? 'GitHub token rejected.' : `GitHub error ${r.status}`); e.status = r.status; throw e; }
   return opt.raw ? r : r.json();
 }
-async function remoteChoices() {
-  const m = await gh('choices.json');
+async function remoteGet(file) {
+  const m = await gh(file);
   return {data: m ? JSON.parse(unb64(m.content)) : {}, sha: m?.sha};
+}
+async function remoteSet(file, id, entry) {  // read-modify-write; retry if the PC wrote in between (sha conflict)
+  for (let t = 0; ; t++) {
+    const {data, sha} = await remoteGet(file);
+    data[id] = entry;
+    try { await gh(file, {method: 'PUT', body: JSON.stringify({message: `${file} ${id}`, content: b64(JSON.stringify(data, null, 1)), ...(sha ? {sha} : {})})}); return data; }
+    catch (e) { if (t >= 2 || ![409, 422].includes(e.status)) throw e; }
+  }
+}
+const titleOf = f => S.titles?.[f.id]?.title ?? f.title;
+async function saveTitle() {
+  const f = S.facts[i], title = $('title').value.trim();
+  if (title === titleOf(f)) return;
+  $('titlemsg').textContent = 'Saving title…';
+  try {
+    if (REMOTE) S.titles = await remoteSet('titles.json', f.id, {title, chosen_at: now()});
+    else S.titles[f.id] = (await api('/api/title', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fact_id: f.id, title})})).title;
+    $('titlemsg').textContent = title ? 'Title saved.' : 'Title removed (this page will have no title).';
+  } catch (e) { $('titlemsg').textContent = 'Title not saved: ' + e.message; }
 }
 const giftUrls = {};
 async function giftSrc(g) {
@@ -163,7 +184,7 @@ function show(n) {
   const f = S.facts[i];
   try { localStorage.setItem('picker-i', f.id); } catch {}
   $('date').textContent = `${f.date_it} · ${f.id} · book ${f.doc}${f.flag.includes('no-prefix') ? ' · message without “Fun fact”' : ''}`;
-  $('title').textContent = f.title || '(no title)';
+  $('title').value = titleOf(f); $('titlemsg').textContent = titleOf(f) !== f.title ? `Edited (original: “${f.title || 'no title'}”)` : '';
   $('text').textContent = f.text; $('text').scrollTop = 0;
   $('note').value = ''; $('q').value = S.choices[f.id]?.query || baseQuery(f);
   showChosen(f); photos = []; grid(); progress();
@@ -177,12 +198,7 @@ async function choose(photo) {
     } else {
       const entry = photo.source === 'gift' ? {source: 'gift', file: 'picker/gift/' + photo.file}
         : Object.fromEntries(['source', 'id', 'regular', 'full', 'photographer', 'photographer_url', 'page_url', 'license', 'license_url'].map(k => [k, photo[k] || '']));
-      for (let t = 0; ; t++) {  // retry if the PC wrote in between (sha conflict)
-        const {data, sha} = await remoteChoices();
-        data[f.id] = {...entry, query, chosen_at: now()};
-        try { await gh('choices.json', {method: 'PUT', body: JSON.stringify({message: `choose ${f.id}`, content: b64(JSON.stringify(data, null, 1)), ...(sha ? {sha} : {})})}); S.choices = data; break; }
-        catch (e) { if (t >= 2 || ![409, 422].includes(e.status)) throw e; }
-      }
+      S.choices = await remoteSet('choices.json', f.id, {...entry, query, chosen_at: now()});
     }
     msg('Saved.'); show(i + 1);
   } catch (e) { msg('Not saved: ' + e.message, true); }
@@ -190,9 +206,10 @@ async function choose(photo) {
 async function sync() {
   $('syncst').textContent = 'Syncing…';
   try {
-    if (REMOTE) { S.choices = (await remoteChoices()).data; $('syncst').textContent = 'Up to date'; }
-    else { const j = await api('/api/sync'); S.choices = j.choices; $('syncst').textContent = j.sync.error ? 'Sync failed (offline?)' : 'Synced ' + j.sync.last.slice(11, 16); }
+    if (REMOTE) { S.choices = (await remoteGet('choices.json')).data; S.titles = (await remoteGet('titles.json')).data; $('syncst').textContent = 'Up to date'; }
+    else { const j = await api('/api/sync'); S.choices = j.choices; S.titles = j.titles; $('syncst').textContent = j.sync.error ? 'Sync failed (offline?)' : 'Synced ' + j.sync.last.slice(11, 16); }
     progress(); showChosen(S.facts[i]);
+    if (document.activeElement !== $('title')) $('title').value = titleOf(S.facts[i]);
   } catch (e) { $('syncst').textContent = 'Sync failed: ' + e.message; }
 }
 $('grid').addEventListener('click', e => {
@@ -203,6 +220,8 @@ $('grid').addEventListener('click', e => {
 $('grid').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('tile')) e.target.click(); });
 $('src').onchange = () => { if ($('src').value === 'unsplash' && !S.has_key) { msg('Unsplash needs UNSPLASH_ACCESS_KEY (see CLAUDE.md). Using Wikimedia Commons.', true); $('src').value = 'commons'; } else search($('q').value, 1); };
 $('go').onclick = () => search($('q').value, 1);
+$('title').onchange = saveTitle;
+$('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
 $('q').oninput = googleLink;
 $('addweb').onclick = () => {
   const u = $('weburl').value.trim();
@@ -228,7 +247,7 @@ async function start() {
   if (REMOTE) {
     $('src').querySelector('[value=unsplash]')?.remove();
     if (!token) { $('setup').hidden = false; $('app').hidden = true; return; }
-    try { S = {facts: await (await gh('state.json', {raw: true})).json(), choices: (await remoteChoices()).data, has_key: false}; }
+    try { S = {facts: await (await gh('state.json', {raw: true})).json(), choices: (await remoteGet('choices.json')).data, titles: (await remoteGet('titles.json')).data, has_key: false}; }
     catch (e) { $('setup').hidden = false; $('app').hidden = true; $('setupmsg').textContent = e.message; return; }
     $('setup').hidden = true; $('app').hidden = false;
   } else {
