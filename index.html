@@ -147,7 +147,7 @@ async function pixabaySearch(q, p) {
   const get = async orientation => {
     const r = await fetch('https://pixabay.com/api/?' + new URLSearchParams({key: pxKey, q: q.slice(0, 100), page: p, per_page: 20, orientation, safesearch: true}));
     if (!r.ok) throw new Error(r.status === 400 ? 'Pixabay key rejected.' : r.status === 429 ? 'Pixabay: too many searches, wait a minute.' : `Pixabay error ${r.status}`);
-    return (await r.json()).hits.filter(h => !/\bai[- ]generated\b/i.test(h.tags));  // skip AI-generated images
+    return (await r.json()).hits.filter(h => !/\b(ai|generated|ai[- ]generated|midjourney|stable diffusion|dall-?e)\b/i.test(h.tags));  // skip AI-generated images
   };
   let hits = await get('vertical');  // the frame is portrait
   if (hits.length < 9) hits = hits.concat((await get('all')).filter(h => !hits.some(x => x.id === h.id)));
