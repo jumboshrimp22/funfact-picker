@@ -10,7 +10,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;
 header b{font-size:17px;margin-right:auto}
 button,input,select{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px}
 button,.btn{cursor:pointer;font-weight:600}.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none}button.main{background:var(--gold);border-color:var(--gold);color:#1d1a16}
-button:focus-visible,input:focus-visible,select:focus-visible,.tile:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,.tile:focus,.tile.ready{outline:3px solid var(--gold);outline-offset:2px}
 main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;padding:16px;max-width:1500px;margin:0 auto}
 @media(max-width:900px){main{grid-template-columns:1fr}.text{max-height:38vh!important}#jump{width:9em}}
 .date{color:var(--mut)}h1{font:400 26px/1.15 Georgia,serif;margin:4px 0 10px}
@@ -43,6 +43,8 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;pad
   <h1>Connect to your data</h1>
   <p>Paste the GitHub token that can read and write your private <code>funfact-picker-data</code> repository. It is kept only in this browser.</p>
   <input id="tok" type="password" autocomplete="off" aria-label="GitHub token" placeholder="github_pat_…">
+  <p>Pixabay key (optional, for Pixabay images; also kept only in this browser):</p>
+  <input id="pxkey" type="password" autocomplete="off" aria-label="Pixabay key" placeholder="Pixabay API key">
   <button class="main" id="savetok">Connect</button>
   <p class="msg" id="setupmsg"></p>
 </section>
@@ -56,7 +58,7 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;pad
   </section>
   <section>
     <div class="ctl">
-      <select id="src" aria-label="Image source"><option value="commons">Wikimedia Commons</option><option value="unsplash">Unsplash</option></select>
+      <select id="src" aria-label="Image source"><option value="pixabay">Pixabay</option><option value="commons">Wikimedia Commons</option><option value="unsplash">Unsplash</option></select>
       <input id="q" aria-label="Search words (English works best)" placeholder="Search words (English works best)">
       <button class="main" id="go">Search</button>
       <button id="more">9 more</button>
@@ -81,11 +83,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // On the PC (localhost) the page talks to picker/server.py; anywhere else (GitHub Pages, phone) it talks to the private repo directly.
 const REMOTE = !['localhost', '127.0.0.1'].includes(location.hostname);
 const REPO = 'jumboshrimp22/funfact-picker-data';
-let token = ''; try { token = localStorage.getItem('gh-token') || ''; } catch {}
+let token = '', pxKey = ''; try { token = localStorage.getItem('gh-token') || ''; pxKey = localStorage.getItem('pixabay-key') || ''; } catch {}
 let S = {facts: [], choices: {}}, i = 0, page = 1, photos = [];
 const words = t => t.replace(/^fun facts?\b[^:.]*[:.]?/i, '').replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/);
 const baseQuery = f => (f.title && f.title.split(' ').length <= 6 ? f.title : words(f.text).slice(0, 6).join(' '));
-const credit = p => p.source === 'web' ? `From the web (<a href="${esc(p.page_url)}" target="_blank">image</a>) · licence unknown` : p.source === 'unsplash'
+const credit = p => p.source === 'pixabay' ? `Image by <a href="${esc(p.photographer_url)}" target="_blank">${esc(p.photographer)}</a> on <a href="${esc(p.page_url)}" target="_blank">Pixabay</a>`
+  : p.source === 'web' ? `From the web (<a href="${esc(p.page_url)}" target="_blank">image</a>) · licence unknown` : p.source === 'unsplash'
   ? `Photo by <a href="${esc(p.photographer_url)}" target="_blank">${esc(p.photographer)}</a> on <a href="${esc(p.page_url)}" target="_blank">Unsplash</a>`
   : `<a href="${esc(p.page_url)}" target="_blank">${esc(p.photographer)}</a> · ${esc(p.license)} · Wikimedia Commons`;
 const msg = (t, err) => { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); };
@@ -131,12 +134,37 @@ async function saveTitle() {
   } catch (e) { $('titlemsg').textContent = 'Title not saved: ' + e.message; }
 }
 const giftUrls = {};
-async function giftSrc(g) {
-  if (!REMOTE) return '/gift/' + g;
-  return giftUrls[g] ||= URL.createObjectURL(await (await gh('gift/' + g, {raw: true})).blob());
+async function giftSrc(path) {  // path: gift/x.png or auto/<id>.jpg
+  if (!REMOTE) return '/' + path;
+  return giftUrls[path] ||= URL.createObjectURL(await (await gh(path, {raw: true})).blob());
 }
 function hydrateGift() { document.querySelectorAll('img[data-gimg]').forEach(async im => { try { im.src = await giftSrc(im.dataset.gimg); } catch {} }); }
 
+async function pixabaySearch(q, p) {
+  // Pixabay asks for results to be cached 24 h: cached per search in this browser
+  const ck = `px|${q}|${p}`, hit = JSON.parse(localStorage.getItem(ck) || 'null');
+  if (hit && Date.now() - hit.t < 864e5) return hit.photos;
+  const get = async orientation => {
+    const r = await fetch('https://pixabay.com/api/?' + new URLSearchParams({key: pxKey, q: q.slice(0, 100), page: p, per_page: 20, orientation, safesearch: true}));
+    if (!r.ok) throw new Error(r.status === 400 ? 'Pixabay key rejected.' : r.status === 429 ? 'Pixabay: too many searches, wait a minute.' : `Pixabay error ${r.status}`);
+    return (await r.json()).hits.filter(h => !/\bai[- ]generated\b/i.test(h.tags));  // skip AI-generated images
+  };
+  let hits = await get('vertical');  // the frame is portrait
+  if (hits.length < 9) hits = hits.concat((await get('all')).filter(h => !hits.some(x => x.id === h.id)));
+  const photos = hits.slice(0, 9).map(h => ({source: 'pixabay', id: h.id, thumb: h.webformatURL, regular: h.webformatURL, full: h.largeImageURL,
+    alt: h.tags, photographer: h.user, photographer_url: `https://pixabay.com/users/${h.user}-${h.user_id}/`, page_url: h.pageURL}));
+  try { localStorage.setItem(ck, JSON.stringify({t: Date.now(), photos})); } catch {}
+  return photos;
+}
+async function keepPixabay(f, photo) {  // phone: download the image and store it in the private repo (no permanent hotlinking)
+  const r = await fetch(photo.full); if (!r.ok) throw new Error(`Pixabay image error ${r.status}`);
+  const buf = new Uint8Array(await r.arrayBuffer()), ext = /\.png$/i.test(new URL(photo.full).pathname) ? '.png' : '.jpg';
+  let s = ''; for (let k = 0; k < buf.length; k += 0x8000) s += String.fromCharCode(...buf.subarray(k, k + 0x8000));
+  const path = `auto/${f.id}${ext}`, old = await gh(path);
+  await gh(path, {method: 'PUT', body: JSON.stringify({message: `keep ${f.id}`, content: btoa(s), ...(old ? {sha: old.sha} : {})})});
+  return {source: 'pixabay', id: photo.id, file: 'picker/' + path, photographer: photo.photographer, photographer_url: photo.photographer_url,
+    page_url: photo.page_url, license: 'Pixabay Content License', license_url: 'https://pixabay.com/service/license-summary/'};
+}
 async function commonsSearch(q, p) {
   const u = 'https://commons.wikimedia.org/w/api.php?' + new URLSearchParams({action: 'query', format: 'json', origin: '*',
     generator: 'search', gsrsearch: `${q} filetype:bitmap`, gsrnamespace: 6, gsrlimit: 9, gsroffset: (p - 1) * 9, prop: 'imageinfo',
@@ -158,13 +186,13 @@ function progress() {
 function showChosen(f) {
   const c = S.choices[f.id];
   $('chosen').innerHTML = !c ? '<div class="chosen msg">No image chosen yet.</div>' :
-    `<div class="chosen"><img alt="" ${c.source === 'gift' ? `data-gimg="${esc(c.file.split('/').pop())}"` : `src="${esc(c.regular)}"`}>
+    `<div class="chosen"><img alt="" ${c.file ? `data-gimg="${esc(c.file.replace(/^picker\//, ''))}"` : `src="${esc(c.regular)}"`}>
      <div>Chosen${c.source === 'gift' ? ' (from Gift.docx)' : ': ' + credit(c)}.<br><span class="msg">Pick another tile to change it.</span></div></div>`;
   hydrateGift();
 }
 function grid() {
   const f = S.facts[i], c = S.choices[f.id] || {};
-  const gift = f.gift.map(g => `<div class="tile ${c.file?.endsWith(g) ? 'sel' : ''}" tabindex="0" data-gift="${esc(g)}"><img alt="Image used in Gift.docx" data-gimg="${esc(g)}"><span class="tag">From Gift.docx</span></div>`);
+  const gift = f.gift.map(g => `<div class="tile ${c.file?.endsWith(g) ? 'sel' : ''}" tabindex="0" data-gift="${esc(g)}"><img alt="Image used in Gift.docx" data-gimg="gift/${esc(g)}"><span class="tag">From Gift.docx</span></div>`);
   const un = photos.map((p, k) => `<div class="tile ${c.id === p.id ? 'sel' : ''}" tabindex="0" data-k="${k}"><img alt="${esc(p.alt)}" src="${esc(p.thumb)}" loading="lazy">
     <div class="cr">${credit(p)}</div></div>`);
   $('grid').innerHTML = gift.concat(un).join('');
@@ -174,10 +202,13 @@ const googleLink = () => { $('google').href = 'https://www.google.com/search?tbm
 async function search(q, p) {
   googleLink(); page = p; msg('Searching…');
   try {
-    photos = $('src').value === 'unsplash' ? (await api(`/api/search?q=${encodeURIComponent(q)}&page=${p}`)).photos : await commonsSearch(q, p);
-    msg(photos.length ? `“${q}”, page ${p}` : `No results for “${q}”. Try other (English) words.`);
+    const src = $('src').value;
+    photos = src === 'unsplash' ? (await api(`/api/search?q=${encodeURIComponent(q)}&page=${p}`)).photos : src === 'pixabay' ? await pixabaySearch(q, p) : await commonsSearch(q, p);
+    msg(photos.length ? `“${q}”, page ${p}` + (src === 'pixabay' ? ' · highlighted image: press Enter or tap to keep it' : '') : `No results for “${q}”. Try other (English) words.`);
   } catch (e) { photos = []; msg(e.message, true); }
   grid();
+  // first result ready to keep with Enter, unless the user is typing somewhere
+  if (photos.length && !document.activeElement?.matches('input, select, textarea')) { const t = $('grid').querySelector('.tile[data-k]'); t?.classList.add('ready'); t?.focus({preventScroll: true}); }
 }
 function show(n) {
   i = Math.max(0, Math.min(S.facts.length - 1, n));
@@ -197,6 +228,7 @@ async function choose(photo) {
       S.choices[f.id] = (await api('/api/choose', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fact_id: f.id, photo, query})})).choice;
     } else {
       const entry = photo.source === 'gift' ? {source: 'gift', file: 'picker/gift/' + photo.file}
+        : photo.source === 'pixabay' ? await keepPixabay(f, photo)
         : Object.fromEntries(['source', 'id', 'regular', 'full', 'photographer', 'photographer_url', 'page_url', 'license', 'license_url'].map(k => [k, photo[k] || '']));
       S.choices = await remoteSet('choices.json', f.id, {...entry, query, chosen_at: now()});
     }
@@ -218,7 +250,7 @@ $('grid').addEventListener('click', e => {
   choose(t.dataset.gift ? {source: 'gift', file: t.dataset.gift} : photos[t.dataset.k]);
 });
 $('grid').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('tile')) e.target.click(); });
-$('src').onchange = () => { if ($('src').value === 'unsplash' && !S.has_key) { msg('Unsplash needs UNSPLASH_ACCESS_KEY (see CLAUDE.md). Using Wikimedia Commons.', true); $('src').value = 'commons'; } else search($('q').value, 1); };
+$('src').onchange = () => { if ($('src').value === 'pixabay' && !pxKey && REMOTE) { $('setup').hidden = false; $('app').hidden = true; $('setupmsg').textContent = 'Paste your Pixabay key, then tap Connect (the GitHub token can stay empty if already saved).'; } else if ($('src').value === 'pixabay' && !pxKey) { msg('Pixabay needs its key (PC: output/pixabay_key.txt; phone: the setup screen). Using Wikimedia Commons.', true); $('src').value = 'commons'; search($('q').value, 1); } else if ($('src').value === 'unsplash' && !S.has_key) { msg('Unsplash needs UNSPLASH_ACCESS_KEY (see CLAUDE.md). Using Wikimedia Commons.', true); $('src').value = 'commons'; } else search($('q').value, 1); };
 $('go').onclick = () => search($('q').value, 1);
 $('title').onchange = saveTitle;
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
@@ -253,13 +285,19 @@ async function start() {
   } else {
     S = await api('/api/state');
     if (S.sync?.error) $('syncst').textContent = 'Last sync failed';
+    pxKey = S.pixabay_key || '';
   }
+  if (!pxKey) $('src').value = 'commons';
   $('ids').innerHTML = S.facts.map(f => `<option value="${esc(f.id)}">`).join('');
   let saved = null; try { saved = localStorage.getItem('picker-i'); } catch {}
   const k = S.facts.findIndex(f => f.id === saved);
   show(k >= 0 ? k : Math.max(0, S.facts.findIndex(f => !S.choices[f.id])));
 }
-$('savetok').onclick = () => { token = $('tok').value.trim(); try { localStorage.setItem('gh-token', token); } catch {} start(); };
+$('savetok').onclick = () => {
+  token = $('tok').value.trim() || token; pxKey = $('pxkey').value.trim() || pxKey;
+  try { localStorage.setItem('gh-token', token); localStorage.setItem('pixabay-key', pxKey); } catch {}
+  start();
+};
 start();
 }
 </script></body></html>
