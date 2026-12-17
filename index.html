@@ -125,7 +125,7 @@ async function saveTitle() {
   if (title === titleOf(f)) return;
   $('titlemsg').textContent = 'Saving title…';
   try {
-    if (REMOTE) S.titles = await remoteSet('titles.json', f.id, {title, chosen_at: now()});
+    if (REMOTE) S.titles = await remoteSet('titles.json', f.id, {...(S.titles?.[f.id]?.query ? {query: S.titles[f.id].query} : {}), title, chosen_at: now()});
     else S.titles[f.id] = (await api('/api/title', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fact_id: f.id, title})})).title;
     $('titlemsg').textContent = title ? 'Title saved.' : 'Title removed (this page will have no title).';
   } catch (e) { $('titlemsg').textContent = 'Title not saved: ' + e.message; }
@@ -184,9 +184,9 @@ function show(n) {
   const f = S.facts[i];
   try { localStorage.setItem('picker-i', f.id); } catch {}
   $('date').textContent = `${f.date_it} · ${f.id} · book ${f.doc}${f.flag.includes('no-prefix') ? ' · message without “Fun fact”' : ''}`;
-  $('title').value = titleOf(f); $('titlemsg').textContent = titleOf(f) !== f.title ? `Edited (original: “${f.title || 'no title'}”)` : '';
+  $('title').value = titleOf(f); $('titlemsg').textContent = S.titles?.[f.id]?.auto ? 'Suggested title: keep it or type your own.' : titleOf(f) !== f.title ? `Edited (original: “${f.title || 'no title'}”)` : '';
   $('text').textContent = f.text; $('text').scrollTop = 0;
-  $('note').value = ''; $('q').value = S.choices[f.id]?.query || baseQuery(f);
+  $('note').value = ''; $('q').value = S.choices[f.id]?.query || S.titles?.[f.id]?.query || baseQuery(f);
   showChosen(f); photos = []; grid(); progress();
   search($('q').value, 1);
 }
